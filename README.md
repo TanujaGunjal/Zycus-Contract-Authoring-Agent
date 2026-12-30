@@ -19,7 +19,8 @@ ClauseGuard AI is a contract-authoring MVP that turns structured business inputs
 | **AI** | Google Gemini, called from the backend |
 | **Document output** | Word `.docx` |
 | **Repository** | [TanujaGunjal/Zycus-Contract-Authoring-Agent](https://github.com/TanujaGunjal/Zycus-Contract-Authoring-Agent) |
-| **Live demo** | Not deployed; run locally using the instructions below |
+| **Live demo** | [Open ClauseGuard AI](https://tanuja-clauseguard-ai-frontend.vercel.app) |
+| **Backend health** | [Check API status](https://zycus-contract-authoring-agent.onrender.com/api/health) |
 
 ---
 
@@ -195,7 +196,7 @@ The following checks were run locally during development:
 
 | Check | Result |
 |---|---:|
-| Backend scenario tests | **5 passed, 0 failed** |
+| Backend automated tests | **6 passed, 0 failed** |
 | Frontend production build | **Passed** |
 | Track A sample-input acceptance run | **Passed** |
 | Live local DOCX endpoint | **HTTP 200; valid DOCX file** |
@@ -236,7 +237,8 @@ This project is an assignment prototype built around a simplified, non-binding N
 - The application uses the supplied simplified NDA structure; it is not a substitute for review against an organization's approved legal template and playbook.
 - Address, signatory name, and title details may remain blank when not supplied. The system does not invent execution details.
 - Gemini availability affects the AI-assisted path. A deterministic fallback is available for demonstration and resilience, but fallback output should not be represented as Gemini-generated text.
-- No external deployment is claimed. The application has been verified locally.
+- **Deployment:** the frontend is hosted on Vercel and the backend on Render. The Render free instance may spin down after inactivity, so the first request can take longer to respond.
+- Contract records and review decisions remain in-memory; a backend restart clears the session data. This is an assignment demo, not a persistent production workflow.
 
 ---
 
