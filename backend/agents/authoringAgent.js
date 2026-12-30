@@ -1,4 +1,4 @@
-import { generateStructuredJson } from '../services/geminiClient.js';
+import { generateStructuredJson, isGeminiConfigured } from '../services/geminiClient.js';
 import { PROPOSED_AFFILIATE_ALTERNATIVE } from '../tools/templateTool.js';
 
 const AUTHORING_SYSTEM_INSTRUCTION = `You are the ClauseGuard AI Contract Authoring Agent.
@@ -35,6 +35,79 @@ function clampConfidence(value, fallback = 0.7) {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Number(Math.max(0, Math.min(1, num)).toFixed(2));
+}
+
+function durationOnly(value) {
+  const match = String(value || '').match(
+    /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(day|week|month|year)s?\b/i,
+  );
+  return match ? `${match[1]} ${match[2].toLowerCase()}s` : String(value || '');
+}
+
+function purposeText(value) {
+  return String(value || '').replace(/^(?:evaluating|exploring)\s+/i, '').trim();
+}
+
+function fillTemplatePlaceholders(templateText, validatedInputs) {
+  return String(templateText)
+    .replaceAll('[EFFECTIVE DATE]', validatedInputs.effectiveDate || '')
+    .replaceAll('[DISCLOSING PARTY]', validatedInputs.disclosingParty || '')
+    .replaceAll('[RECEIVING PARTY]', validatedInputs.receivingParty || '')
+    .replaceAll('[PURPOSE OF DISCLOSURE]', purposeText(validatedInputs.purpose))
+    .replaceAll('[TERM]', durationOnly(validatedInputs.term))
+    .replaceAll('[SURVIVAL PERIOD]', durationOnly(validatedInputs.confidentialitySurvival))
+    .replaceAll('[GOVERNING LAW]', validatedInputs.governingLaw || '')
+    .replaceAll('[SPECIAL CLAUSE, IF ANY]', '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\.\s*\./g, '.');
+}
+
+function buildDeterministicFallback(validatedInputs, template, inputValidation) {
+  const sections = template.sections.map((section) => ({
+    number: section.number,
+    heading: section.heading,
+    content: fillTemplatePlaceholders(section.templateText, validatedInputs),
+  }));
+  const title = template.title;
+  const preamble = fillTemplatePlaceholders(template.preamble, validatedInputs);
+  const signatureBlock = fillTemplatePlaceholders(template.signatureBlock, validatedInputs);
+  const fullText = assembleFullText({ title, preamble, sections, signatureBlock });
+  const flaggedDeviations = (inputValidation?.nonStandardClauses || []).map((clause) => ({
+    code: clause.code,
+    section: 4,
+    requestedText: clause.requestedDeviation,
+    actionTaken:
+      'Removed the special-clause placeholder and preserved standard Section 4 wording pending legal review.',
+    approved: false,
+    requiresLegalApproval: true,
+    isApprovedContractualLanguage: false,
+    proposedAlternative: clause.proposedAlternative || PROPOSED_AFFILIATE_ALTERNATIVE,
+  }));
+
+  return {
+    agent: 'authoringAgent',
+    model: 'deterministic-template-fallback',
+    title,
+    preamble,
+    sections,
+    signatureBlock,
+    fullText,
+    populatedPlaceholders: {
+      '[EFFECTIVE DATE]': validatedInputs.effectiveDate,
+      '[DISCLOSING PARTY]': validatedInputs.disclosingParty,
+      '[RECEIVING PARTY]': validatedInputs.receivingParty,
+      '[PURPOSE OF DISCLOSURE]': purposeText(validatedInputs.purpose),
+      '[TERM]': durationOnly(validatedInputs.term),
+      '[SURVIVAL PERIOD]': durationOnly(validatedInputs.confidentialitySurvival),
+      '[GOVERNING LAW]': validatedInputs.governingLaw,
+    },
+    unpopulatedPlaceholders: [],
+    incorporatedDeviations: [],
+    flaggedDeviations,
+    assumptions: [],
+    selfReportedConfidence: 0.92,
+    notes: ['Gemini was not configured; a deterministic Track A template fallback was used.'],
+  };
 }
 
 function assembleFullText({ title, preamble, sections, signatureBlock }) {
@@ -171,6 +244,10 @@ export async function authorContract(
 
   const generateJson = options.generateJson || generateStructuredJson;
   const prompt = buildAuthoringPrompt(validatedInputs, template, inputValidation);
+
+  if (!options.generateJson && !isGeminiConfigured()) {
+    return buildDeterministicFallback(validatedInputs, template, inputValidation);
+  }
 
   const { data, model } = await generateJson({
     systemInstruction: AUTHORING_SYSTEM_INSTRUCTION,

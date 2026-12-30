@@ -1,4 +1,4 @@
-import { generateStructuredJson } from '../services/geminiClient.js';
+import { generateStructuredJson, isGeminiConfigured } from '../services/geminiClient.js';
 import { PROPOSED_AFFILIATE_ALTERNATIVE } from '../tools/templateTool.js';
 
 const RISK_REVIEW_SYSTEM_INSTRUCTION = `You are the ClauseGuard AI Risk Review Agent.
