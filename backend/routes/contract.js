@@ -105,6 +105,8 @@ router.post('/:id/review', (req, res, next) => {
       decision: body.decision,
       reviewer: body.reviewer,
       comment: body.comment,
+      wordingOption: body.wordingOption,
+      editedClause: body.editedClause,
     });
 
     return res.status(200).json({
@@ -139,7 +141,7 @@ router.get('/:id/docx', async (req, res, next) => {
 
     const useRevised =
       req.query.version === 'revised' &&
-      record.reviewStatus === 'APPROVED' &&
+      (record.reviewStatus === 'APPROVED' || record.reviewStatus === 'REJECTED') &&
       Boolean(record.revisedContract);
 
     const { buffer, filename } = await generateContractDocx({

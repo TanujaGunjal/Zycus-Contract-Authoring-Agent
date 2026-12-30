@@ -8,7 +8,7 @@ import {
   Printer,
   ShieldAlert,
 } from 'lucide-react';
-import { ConfidenceBandBadge, ReviewStatusBadge, StatusBadge } from '../components/StatusBadge.jsx';
+import { ReviewStatusBadge, StatusBadge, WorkflowStatusBadge } from '../components/StatusBadge.jsx';
 import { downloadContractDocx } from '../services/api.js';
 
 export default function ContractViewPage({ record, onGoAuthoring, onViewAnalysis }) {
@@ -49,15 +49,17 @@ export default function ContractViewPage({ record, onGoAuthoring, onViewAnalysis
   const {
     contract: standardContract,
     revisedContract,
+    workflowStatus,
     reviewStatus = 'PENDING_REVIEW',
     reviewDecision,
     inputValidation,
     riskFlags = [],
     humanReview,
-    confidence,
   } = record;
 
-  const hasRevisedDraft = reviewStatus === 'APPROVED' && Boolean(revisedContract);
+  const hasRevisedDraft =
+    (reviewStatus === 'APPROVED' || reviewStatus === 'REJECTED') &&
+    Boolean(revisedContract);
   const activeVersion = hasRevisedDraft && draftVersion === 'revised' ? 'revised' : 'standard';
   const contract = activeVersion === 'revised' ? revisedContract : standardContract;
   const inputs = inputValidation?.normalizedInputs || {};
@@ -91,9 +93,11 @@ export default function ContractViewPage({ record, onGoAuthoring, onViewAnalysis
             Generated Contract
           </h2>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
-            {confidence && (
-              <ConfidenceBandBadge band={confidence.band} label={confidence.routingLabel} />
-            )}
+            <WorkflowStatusBadge
+              status={
+                workflowStatus?.status || (humanReview?.required ? 'NEEDS REVIEW' : 'READY')
+              }
+            />
             <ReviewStatusBadge status={reviewStatus} />
             <StatusBadge tone="slate">
               {contract.sections.length} Sections
@@ -157,7 +161,9 @@ export default function ContractViewPage({ record, onGoAuthoring, onViewAnalysis
         <div className="no-print flex flex-col justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 sm:flex-row sm:items-center">
           <div className="text-xs text-emerald-950">
             <p className="font-semibold">
-              Human-Approved Affiliate Clause Available{' '}
+              {reviewDecision?.wordingOption === 'BILATERAL_SECTIONS_4_AND_5'
+                ? 'Revised Draft Available (Proposed Bilateral Sections 4 & 5 Selected)'
+                : 'Human-Approved Affiliate Clause Available'}{' '}
               {reviewDecision?.reviewer ? `(Reviewer: ${reviewDecision.reviewer})` : ''}
             </p>
             <p className="mt-0.5 text-emerald-800">
@@ -186,7 +192,7 @@ export default function ContractViewPage({ record, onGoAuthoring, onViewAnalysis
                   : 'text-slate-700 hover:bg-slate-50'
               }`}
             >
-              Revised Draft (Human-Approved Sec. 4)
+              Revised Draft
             </button>
           </div>
         </div>

@@ -2,19 +2,24 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Clock,
   Download,
   Eye,
   FilePlus2,
   FileText,
-  Gauge,
   Loader2,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { ConfidenceBandBadge, ReviewStatusBadge, StatusBadge } from '../components/StatusBadge.jsx';
+import {
+  ConfidenceBandBadge,
+  ReviewStatusBadge,
+  StatusBadge,
+  WorkflowStatusBadge,
+} from '../components/StatusBadge.jsx';
 import { downloadContractDocx, fetchContractById } from '../services/api.js';
 
 function formatTimestamp(iso) {
@@ -83,6 +88,9 @@ export default function DashboardPage({
 
   const stats = dashboard?.stats || {
     totalContracts: 0,
+    readyContracts: 0,
+    needsReviewContracts: 0,
+    blockedContracts: 0,
     contractsRequiringReview: 0,
     approvedReviews: 0,
     rejectedReviews: 0,
@@ -177,17 +185,11 @@ export default function DashboardPage({
           accentBorderClass="border-l-4 border-l-rose-500"
         />
         <KpiCard
-          title="Average Confidence"
-          value={
-            loading && !dashboard
-              ? '…'
-              : stats.avgConfidence !== null
-                ? `${Math.round(stats.avgConfidence * 100)}%`
-                : '—'
-          }
-          subtitle="Evidence-weighted score across runs"
-          icon={Gauge}
-          iconWrapClass="bg-slate-100 text-slate-800"
+          title="Ready Contracts"
+          value={loading && !dashboard ? '…' : stats.readyContracts ?? 0}
+          subtitle="Complete inputs & zero non-standard clauses"
+          icon={CheckCircle2}
+          iconWrapClass="bg-emerald-50 text-emerald-700"
         />
       </div>
 
@@ -201,13 +203,8 @@ export default function DashboardPage({
                   <Sparkles className="h-3.5 w-3.5" />
                   Latest Generated NDA
                 </span>
+                <WorkflowStatusBadge status={latestContract.workflowStatus?.status || 'NEEDS REVIEW'} />
                 <ReviewStatusCell item={latestContract} />
-                <StatusBadge tone="slate">
-                  Confidence:{' '}
-                  {latestContract.confidenceScore !== null
-                    ? `${Math.round(latestContract.confidenceScore * 100)}%`
-                    : '—'}
-                </StatusBadge>
                 <StatusBadge tone={latestContract.riskFlagCount > 0 ? 'amber' : 'emerald'}>
                   {latestContract.riskFlagCount}{' '}
                   {latestContract.riskFlagCount === 1 ? 'Risk Flag' : 'Risk Flags'}
@@ -260,27 +257,27 @@ export default function DashboardPage({
         </div>
       )}
 
-      {/* Confidence Routing Reference Strip */}
+      {/* Deterministic Readiness Reference Strip */}
       <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
         <div className="flex items-center gap-3 rounded-lg bg-emerald-50/70 px-3.5 py-2.5">
           <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-700" />
           <div>
-            <p className="text-xs font-semibold text-emerald-900">0.85 – 1.00</p>
-            <p className="text-xs text-emerald-700">Eligible for automatic suggestion</p>
+            <p className="text-xs font-semibold text-emerald-900">READY</p>
+            <p className="text-xs text-emerald-700">Complete inputs, no non-standard clauses</p>
           </div>
         </div>
         <div className="flex items-center gap-3 rounded-lg bg-amber-50/70 px-3.5 py-2.5">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-700" />
           <div>
-            <p className="text-xs font-semibold text-amber-900">0.60 – 0.84</p>
-            <p className="text-xs text-amber-700">Human / legal review required</p>
+            <p className="text-xs font-semibold text-amber-900">NEEDS REVIEW</p>
+            <p className="text-xs text-amber-700">Special or non-standard clause flagged</p>
           </div>
         </div>
         <div className="flex items-center gap-3 rounded-lg bg-rose-50/70 px-3.5 py-2.5">
           <ShieldAlert className="h-5 w-5 shrink-0 text-rose-700" />
           <div>
-            <p className="text-xs font-semibold text-rose-900">Below 0.60</p>
-            <p className="text-xs text-rose-700">Critical escalation required</p>
+            <p className="text-xs font-semibold text-rose-900">BLOCKED</p>
+            <p className="text-xs text-rose-700">Missing, ambiguous, or failed checks</p>
           </div>
         </div>
       </div>
@@ -328,7 +325,7 @@ export default function DashboardPage({
                   <th className="px-5 py-3">Contract</th>
                   <th className="px-5 py-3">Parties</th>
                   <th className="px-5 py-3">Effective Date</th>
-                  <th className="px-5 py-3">Confidence</th>
+                  <th className="px-5 py-3">Readiness</th>
                   <th className="px-5 py-3">Risk Flags</th>
                   <th className="px-5 py-3">Review Status</th>
                   <th className="px-5 py-3 text-right">Actions</th>
@@ -350,11 +347,7 @@ export default function DashboardPage({
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-600">{item.effectiveDate}</td>
                     <td className="px-5 py-3.5">
-                      <span className="font-semibold text-slate-900">
-                        {item.confidenceScore !== null
-                          ? `${Math.round(item.confidenceScore * 100)}%`
-                          : '—'}
-                      </span>
+                      <WorkflowStatusBadge status={item.workflowStatus?.status || 'NEEDS REVIEW'} />
                     </td>
                     <td className="px-5 py-3.5">
                       <StatusBadge tone={item.riskFlagCount > 0 ? 'amber' : 'emerald'}>

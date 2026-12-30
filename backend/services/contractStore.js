@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
-import { PROPOSED_AFFILIATE_ALTERNATIVE } from '../tools/templateTool.js';
+import {
+  MUTUAL_CONSISTENCY_PROPOSED_WORDING,
+  PROPOSED_AFFILIATE_ALTERNATIVE,
+} from '../tools/templateTool.js';
 
 /**
  * Lightweight in-memory store for contracts generated during the server session.
@@ -8,6 +11,10 @@ import { PROPOSED_AFFILIATE_ALTERNATIVE } from '../tools/templateTool.js';
 const records = new Map();
 
 const VALID_DECISIONS = new Set(['APPROVED', 'REJECTED']);
+const VALID_WORDING_OPTIONS = new Set([
+  'PRESERVE_ORIGINAL',
+  'BILATERAL_SECTIONS_4_AND_5',
+]);
 
 function requiresHumanReview(result) {
   return Boolean(
@@ -16,17 +23,32 @@ function requiresHumanReview(result) {
   );
 }
 
-function buildRevisedContractWithApprovedAffiliate(record, approvedAlternativeText) {
+function buildRevisedContract(record, { approvedAlternativeText = null, wordingOption = 'PRESERVE_ORIGINAL' }) {
   const base = record.contract;
   if (!base || !Array.isArray(base.sections)) return null;
+  if (!approvedAlternativeText && wordingOption !== 'BILATERAL_SECTIONS_4_AND_5') {
+    return null;
+  }
 
   const revisedSections = base.sections.map((section) => {
     if (section.number === 4) {
-      const cleanBase = section.content.trim().replace(/\s*$/, '');
+      const baseSec4 =
+        wordingOption === 'BILATERAL_SECTIONS_4_AND_5'
+          ? MUTUAL_CONSISTENCY_PROPOSED_WORDING.section4
+          : section.content.trim().replace(/\s*$/, '');
+      const finalSec4 = approvedAlternativeText
+        ? `${baseSec4} ${approvedAlternativeText}`.trim()
+        : baseSec4;
       return {
         ...section,
-        content: `${cleanBase} ${approvedAlternativeText}`.trim(),
-        humanApprovedAddition: approvedAlternativeText,
+        content: finalSec4,
+        ...(approvedAlternativeText ? { humanApprovedAddition: approvedAlternativeText } : {}),
+      };
+    }
+    if (section.number === 5 && wordingOption === 'BILATERAL_SECTIONS_4_AND_5') {
+      return {
+        ...section,
+        content: MUTUAL_CONSISTENCY_PROPOSED_WORDING.section5,
       };
     }
     return { ...section };
@@ -49,8 +71,11 @@ function buildRevisedContractWithApprovedAffiliate(record, approvedAlternativeTe
     ...base,
     sections: revisedSections,
     fullText,
+    wordingOption,
     revisionNote:
-      'Includes human-approved restricted affiliate disclosure alternative in Section 4. Full contract still requires final legal review and execution.',
+      wordingOption === 'BILATERAL_SECTIONS_4_AND_5'
+        ? 'Includes reviewer-selected proposed bilateral wording (Sections 4 & 5) requiring legal review. Full contract still requires final legal review and execution.'
+        : 'Includes human-approved restricted affiliate disclosure alternative in Section 4. Full contract still requires final legal review and execution.',
   };
 }
 
@@ -99,7 +124,16 @@ export function getContractRecord(id) {
  * Record a human reviewer decision (APPROVED or REJECTED) for a contract.
  * Prevents duplicate or invalid decisions and never invents a reviewer identity.
  */
-export function recordReviewDecision(id, { decision, reviewer = null, comment = null } = {}) {
+export function recordReviewDecision(
+  id,
+  {
+    decision,
+    reviewer = null,
+    comment = null,
+    wordingOption = 'PRESERVE_ORIGINAL',
+    editedClause = undefined,
+  } = {},
+) {
   const record = records.get(id);
   if (!record) {
     const err = new Error(`Contract record not found: ${id}`);
@@ -114,6 +148,19 @@ export function recordReviewDecision(id, { decision, reviewer = null, comment = 
     const err = new Error('Invalid review decision. Must be "APPROVED" or "REJECTED".');
     err.statusCode = 400;
     err.code = 'INVALID_REVIEW_DECISION';
+    throw err;
+  }
+
+  const normalizedWordingOption =
+    typeof wordingOption === 'string' && wordingOption.trim()
+      ? wordingOption.trim().toUpperCase()
+      : 'PRESERVE_ORIGINAL';
+  if (!VALID_WORDING_OPTIONS.has(normalizedWordingOption)) {
+    const err = new Error(
+      'Invalid wordingOption. Must be "PRESERVE_ORIGINAL" or "BILATERAL_SECTIONS_4_AND_5".',
+    );
+    err.statusCode = 400;
+    err.code = 'INVALID_WORDING_OPTION';
     throw err;
   }
 
@@ -133,6 +180,19 @@ export function recordReviewDecision(id, { decision, reviewer = null, comment = 
     throw err;
   }
 
+  // Validate editedClause if provided (must not be empty/whitespace)
+  const hasEditedParam = editedClause !== undefined && editedClause !== null;
+  let cleanEditedClause = null;
+  if (hasEditedParam) {
+    if (typeof editedClause !== 'string' || editedClause.trim().length === 0) {
+      const err = new Error('Edited proposed clause text cannot be empty.');
+      err.statusCode = 400;
+      err.code = 'EMPTY_EDITED_CLAUSE';
+      throw err;
+    }
+    cleanEditedClause = editedClause.trim();
+  }
+
   // Never invent a reviewer identity if none was provided
   const cleanReviewer =
     typeof reviewer === 'string' && reviewer.trim().length > 0 ? reviewer.trim() : null;
@@ -140,32 +200,35 @@ export function recordReviewDecision(id, { decision, reviewer = null, comment = 
     typeof comment === 'string' && comment.trim().length > 0 ? comment.trim() : null;
   const decidedAt = new Date().toISOString();
 
-  const decisionEntry = {
-    contractId: id,
-    decision: normalizedDecision,
-    timestamp: decidedAt,
-    reviewer: cleanReviewer,
-    comment: cleanComment,
-    decidedBy: 'HUMAN_REVIEWER',
-    approvedByAI: false,
-  };
+  let originalAiSuggestion = null;
+  let finalApprovedWording = null;
+  let wasEditedByReviewer = false;
 
-  let approvedAlternativeUsed = null;
   const updatedRiskFlags = (record.riskFlags || []).map((flag) => {
     if (!flag.requiresLegalApproval) return flag;
 
+    const baseSuggestion = flag.proposedAlternative || PROPOSED_AFFILIATE_ALTERNATIVE;
+    if (!originalAiSuggestion && (flag.code?.includes('AFFILIATE') || flag.section === 4)) {
+      originalAiSuggestion = baseSuggestion;
+    }
+
     if (normalizedDecision === 'APPROVED') {
-      const candidateAlt =
-        flag.proposedAlternative || PROPOSED_AFFILIATE_ALTERNATIVE;
-      if (!approvedAlternativeUsed && (flag.code?.includes('AFFILIATE') || flag.section === 4)) {
-        approvedAlternativeUsed = candidateAlt;
+      const chosenText = cleanEditedClause !== null ? cleanEditedClause : baseSuggestion;
+      const isEdited = chosenText !== baseSuggestion;
+      if (!finalApprovedWording && (flag.code?.includes('AFFILIATE') || flag.section === 4)) {
+        finalApprovedWording = chosenText;
+        wasEditedByReviewer = isEdited;
       }
       return {
         ...flag,
         reviewStatus: 'APPROVED',
         approved: true,
         approvedByHuman: true,
-        approvalSource: 'HUMAN_REVIEWER',
+        originalProposedAlternative: baseSuggestion,
+        editedProposedAlternative: isEdited ? chosenText : null,
+        finalApprovedWording: chosenText,
+        wasEditedByReviewer: isEdited,
+        approvalSource: isEdited ? 'REVIEWER_EDITED' : 'HUMAN_APPROVED_AI_SUGGESTION',
         approvedAt: decidedAt,
         approvedBy: cleanReviewer,
       };
@@ -176,16 +239,36 @@ export function recordReviewDecision(id, { decision, reviewer = null, comment = 
       reviewStatus: 'REJECTED',
       approved: false,
       approvedByHuman: false,
+      originalProposedAlternative: baseSuggestion,
+      editedProposedAlternative: null,
+      finalApprovedWording: null,
+      wasEditedByReviewer: false,
       approvalSource: null,
       rejectedAt: decidedAt,
       rejectedBy: cleanReviewer,
     };
   });
 
-  const revisedContract =
-    normalizedDecision === 'APPROVED' && approvedAlternativeUsed
-      ? buildRevisedContractWithApprovedAffiliate(record, approvedAlternativeUsed)
-      : null;
+  const decisionEntry = {
+    contractId: id,
+    decision: normalizedDecision,
+    wordingOption: normalizedWordingOption,
+    timestamp: decidedAt,
+    reviewer: cleanReviewer,
+    comment: cleanComment,
+    decidedBy: 'HUMAN_REVIEWER',
+    approvedByAI: false,
+    originalProposedAlternative: originalAiSuggestion,
+    editedProposedAlternative: wasEditedByReviewer ? finalApprovedWording : null,
+    finalApprovedWording: normalizedDecision === 'APPROVED' ? finalApprovedWording : null,
+    wasEditedByReviewer: normalizedDecision === 'APPROVED' ? wasEditedByReviewer : false,
+  };
+
+  const revisedContract = buildRevisedContract(record, {
+    approvedAlternativeText:
+      normalizedDecision === 'APPROVED' ? finalApprovedWording : null,
+    wordingOption: normalizedWordingOption,
+  });
 
   const updatedRecord = {
     ...record,
@@ -215,6 +298,15 @@ export function getDashboardSummary() {
 
   const totalContracts = all.length;
   const completedContracts = all.filter((r) => r.status === 'COMPLETED').length;
+  const readyContracts = all.filter((r) => r.workflowStatus?.status === 'READY').length;
+  const needsReviewContracts = all.filter(
+    (r) =>
+      r.workflowStatus?.status === 'NEEDS REVIEW' ||
+      (!r.workflowStatus && r.reviewStatus === 'PENDING_REVIEW'),
+  ).length;
+  const blockedContracts = all.filter(
+    (r) => r.workflowStatus?.status === 'BLOCKED' || r.status === 'VALIDATION_FAILED',
+  ).length;
   const contractsRequiringReview = all.filter((r) => r.reviewStatus === 'PENDING_REVIEW').length;
   const approvedReviews = all.filter((r) => r.reviewStatus === 'APPROVED').length;
   const rejectedReviews = all.filter((r) => r.reviewStatus === 'REJECTED').length;
@@ -253,6 +345,10 @@ export function getDashboardSummary() {
     confidenceScore: item.confidence?.overall ?? null,
     confidenceBand: item.confidence?.band || 'ESCALATION',
     routingLabel: item.confidence?.routingLabel || 'Escalation',
+    workflowStatus: item.workflowStatus || {
+      status: item.status === 'VALIDATION_FAILED' ? 'BLOCKED' : 'NEEDS REVIEW',
+      reasons: [],
+    },
     reviewStatus: item.reviewStatus || 'PENDING_REVIEW',
     reviewDecision: item.reviewDecision || null,
     humanReviewRequired: item.reviewStatus === 'PENDING_REVIEW',
@@ -267,6 +363,9 @@ export function getDashboardSummary() {
     stats: {
       totalContracts,
       completedContracts,
+      readyContracts,
+      needsReviewContracts,
+      blockedContracts,
       contractsRequiringReview,
       approvedReviews,
       rejectedReviews,

@@ -1,5 +1,8 @@
 import { generateStructuredJson, isGeminiConfigured } from '../services/geminiClient.js';
-import { PROPOSED_AFFILIATE_ALTERNATIVE } from '../tools/templateTool.js';
+import {
+  MUTUAL_CONSISTENCY_PROPOSED_WORDING,
+  PROPOSED_AFFILIATE_ALTERNATIVE,
+} from '../tools/templateTool.js';
 
 const RISK_REVIEW_SYSTEM_INSTRUCTION = `You are the ClauseGuard AI Risk Review Agent.
 Your responsibility is to independently audit a generated Mutual Non-Disclosure Agreement (NDA) against the original business inputs, input validation findings, and the official Zycus Track A template policy.
@@ -344,6 +347,18 @@ export async function reviewContractRisk(
                 f.isApprovedContractualLanguage === false,
             )
           : false,
+    },
+    mutualConsistencyCheck: {
+      detected: true,
+      affectedSections: [4, 5],
+      explanation: MUTUAL_CONSISTENCY_PROPOSED_WORDING.explanation,
+      proposedBilateralWording: {
+        section4: MUTUAL_CONSISTENCY_PROPOSED_WORDING.section4,
+        section5: MUTUAL_CONSISTENCY_PROPOSED_WORDING.section5,
+      },
+      requiresLegalReview: true,
+      isApprovedContractualLanguage: false,
+      note: MUTUAL_CONSISTENCY_PROPOSED_WORDING.statusNote,
     },
     selfReportedConfidence: clampConfidence(data.selfReportedConfidence, 0.75),
     summary:

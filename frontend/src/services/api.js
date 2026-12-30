@@ -86,7 +86,10 @@ function extractFilename(dispositionHeader, fallback) {
   return match ? match[1] : fallback;
 }
 
-export async function submitReviewDecision(contractId, { decision, reviewer, comment }) {
+export async function submitReviewDecision(
+  contractId,
+  { decision, reviewer, comment, wordingOption, editedClause },
+) {
   const response = await fetch(
     `${API_BASE_URL}/contract/${encodeURIComponent(contractId)}/review`,
     {
@@ -96,6 +99,8 @@ export async function submitReviewDecision(contractId, { decision, reviewer, com
         decision,
         ...(reviewer && reviewer.trim() ? { reviewer: reviewer.trim() } : {}),
         ...(comment && comment.trim() ? { comment: comment.trim() } : {}),
+        ...(wordingOption ? { wordingOption } : {}),
+        ...(editedClause !== undefined ? { editedClause } : {}),
       }),
     },
   );
@@ -116,7 +121,7 @@ export async function downloadContractDocx(record, version = 'standard') {
   let response;
   const useRevised =
     version === 'revised' &&
-    record?.reviewStatus === 'APPROVED' &&
+    (record?.reviewStatus === 'APPROVED' || record?.reviewStatus === 'REJECTED') &&
     Boolean(record?.revisedContract);
 
   if (record?.id) {

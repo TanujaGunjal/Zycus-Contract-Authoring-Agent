@@ -13,6 +13,18 @@
 export const PROPOSED_AFFILIATE_ALTERNATIVE =
   'In addition, the Receiving Party may disclose Confidential Information to its Affiliates strictly on a need-to-know basis solely for the Purpose, provided that each such Affiliate is bound by written confidentiality obligations at least as protective as this Agreement and the Receiving Party remains fully responsible and liable for any breach of this Agreement by its Affiliates.';
 
+export const MUTUAL_CONSISTENCY_PROPOSED_WORDING = {
+  title: 'Mutual NDA Bilateral Wording Option (Sections 4 & 5)',
+  explanation:
+    'The agreement is titled "Mutual Non-Disclosure Agreement" and Section 1 states each Party may disclose confidential information to the other, but Sections 4 and 5 refer to a single "Receiving Party" and "Disclosing Party". In a mutual agreement, this unilateral phrasing can create ambiguity over whether both parties owe identical confidentiality obligations.',
+  statusNote:
+    'Proposed drafting option requiring legal review. The original supplied template is preserved by default unless a human reviewer explicitly selects bilateral wording.',
+  section4:
+    "Neither Party shall disclose the other Party's Confidential Information to any third party without the prior written consent of the disclosing Party, except as expressly permitted under Section 5.",
+  section5:
+    "Each Party's Confidential Information may be disclosed to the other Party's employees, officers, and professional advisors who need to know such information for the Purpose, provided they are bound by confidentiality obligations no less protective than this Agreement.",
+};
+
 const MUTUAL_NDA_TEMPLATE = {
   templateId: 'zycus-track-a-mutual-nda-v2',
   name: 'Mutual Non-Disclosure Agreement (Zycus Track A Official Sample)',

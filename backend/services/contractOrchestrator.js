@@ -30,6 +30,98 @@ function classifyConfidenceBand(score) {
   };
 }
 
+function determineWorkflowStatus({
+  inputValidation,
+  riskReview = null,
+  validationResults = null,
+}) {
+  const reasons = [];
+
+  // 1. BLOCKED: missing/ambiguous inputs, failed deterministic checks, or critical escalation
+  if (!inputValidation.isValid || !inputValidation.readyForDrafting) {
+    for (const field of inputValidation.missingFields || []) {
+      reasons.push(`Missing required input: ${field}.`);
+    }
+    for (const item of inputValidation.ambiguousFields || []) {
+      reasons.push(item.reason || `Ambiguous input for ${item.field}.`);
+    }
+    for (const err of inputValidation.errors || []) {
+      reasons.push(err.message);
+    }
+    return {
+      status: 'BLOCKED',
+      reasons:
+        reasons.length > 0
+          ? reasons
+          : ['Essential information is missing or ambiguous; contract generation was halted.'],
+      deterministicRule:
+        'Essential inputs are missing, invalid, or ambiguous. Generation is blocked so missing terms are never invented.',
+    };
+  }
+
+  if (validationResults && !validationResults.passed) {
+    for (const check of validationResults.failedChecks || []) {
+      reasons.push(`${check.name}: ${check.message}`);
+    }
+    return {
+      status: 'BLOCKED',
+      reasons,
+      deterministicRule:
+        'One or more deterministic validation checks failed. Blocked regardless of AI confidence.',
+    };
+  }
+
+  if (riskReview?.escalationRequired) {
+    for (const flag of riskReview.riskFlags || []) {
+      if (flag.severity === 'CRITICAL') {
+        reasons.push(flag.issue);
+      }
+    }
+    return {
+      status: 'BLOCKED',
+      reasons:
+        reasons.length > 0
+          ? reasons
+          : ['Critical policy defect detected during risk review.'],
+      deterministicRule:
+        'Critical risk escalation triggered. Blocked until defect is resolved.',
+    };
+  }
+
+  // 2. NEEDS REVIEW: complete inputs, but a non-standard/special clause requires human review
+  const unapprovedFlags = (riskReview?.riskFlags || []).filter(
+    (f) => f.requiresLegalApproval && !f.approved,
+  );
+  if (
+    inputValidation.requiresLegalReview ||
+    riskReview?.humanReviewRequired ||
+    unapprovedFlags.length > 0
+  ) {
+    for (const flag of unapprovedFlags) {
+      reasons.push(flag.issue);
+    }
+    if (reasons.length === 0) {
+      reasons.push('A special or non-standard clause requires human legal review.');
+    }
+    return {
+      status: 'NEEDS REVIEW',
+      reasons,
+      deterministicRule:
+        'All required inputs are complete, but a non-standard request requires human review. A high AI score cannot bypass this gate.',
+    };
+  }
+
+  // 3. READY: complete inputs, deterministic checks passed, no non-standard clauses
+  return {
+    status: 'READY',
+    reasons: [
+      'All required inputs are complete, all 10 deterministic checks passed, and no non-standard clauses require review.',
+    ],
+    deterministicRule:
+      'Inputs complete, deterministic validation passed, and no non-standard clause requires human review.',
+  };
+}
+
 /**
  * Compute an evidence-weighted confidence score combining deterministic checks,
  * input completeness, template provenance, risk status, and AI self-reported confidence.
@@ -228,10 +320,12 @@ export async function orchestrateContractGeneration(rawInputs, options = {}) {
 
   if (!inputValidation.isValid || !inputValidation.readyForDrafting) {
     const confidenceScore = 0.25;
+    const workflowStatus = determineWorkflowStatus({ inputValidation });
     return {
       status: 'VALIDATION_FAILED',
       totalDurationMs: Date.now() - runStart,
       pipeline,
+      workflowStatus,
       contract: null,
       riskFlags: inputValidation.nonStandardClauses.map((clause, index) => ({
         id: `INPUT-RISK-${index + 1}`,
@@ -362,11 +456,16 @@ export async function orchestrateContractGeneration(rawInputs, options = {}) {
     summary: `${validationResults.summary.passedCount}/${validationResults.summary.totalChecks} checks passed (score ${validationResults.score}).`,
   });
 
-  // Evidence-weighted Confidence & Human Review Routing
+  // Evidence-weighted Confidence (internal diagnostic) & Deterministic Workflow Status
   const confidence = calculateEvidenceWeightedConfidence({
     inputValidation,
     template,
     draftContract,
+    riskReview,
+    validationResults,
+  });
+  const workflowStatus = determineWorkflowStatus({
+    inputValidation,
     riskReview,
     validationResults,
   });
@@ -381,6 +480,7 @@ export async function orchestrateContractGeneration(rawInputs, options = {}) {
     status: 'COMPLETED',
     totalDurationMs: Date.now() - runStart,
     pipeline,
+    workflowStatus,
     contract: {
       title: draftContract.title,
       preamble: draftContract.preamble,

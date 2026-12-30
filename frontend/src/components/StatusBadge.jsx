@@ -118,3 +118,25 @@ export function ReviewStatusBadge({ status }) {
   }
   return <StatusBadge tone="slate">{status || 'NOT_REQUIRED'}</StatusBadge>;
 }
+
+export function WorkflowStatusBadge({ status }) {
+  if (status === 'READY') {
+    return (
+      <StatusBadge tone="emerald" icon={<CheckCircle2 className="h-3.5 w-3.5" />}>
+        READY
+      </StatusBadge>
+    );
+  }
+  if (status === 'NEEDS REVIEW') {
+    return (
+      <StatusBadge tone="amber" icon={<AlertTriangle className="h-3.5 w-3.5" />}>
+        NEEDS REVIEW
+      </StatusBadge>
+    );
+  }
+  return (
+    <StatusBadge tone="rose" icon={<ShieldAlert className="h-3.5 w-3.5" />}>
+      BLOCKED
+    </StatusBadge>
+  );
+}

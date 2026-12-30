@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -13,10 +13,10 @@ import {
 } from 'lucide-react';
 import {
   CheckStatusBadge,
-  ConfidenceBandBadge,
   ReviewStatusBadge,
   SeverityBadge,
   StatusBadge,
+  WorkflowStatusBadge,
 } from '../components/StatusBadge.jsx';
 
 const BREAKDOWN_LABELS = {
@@ -62,7 +62,22 @@ export default function AnalysisPage({
 }) {
   const [reviewerName, setReviewerName] = useState('');
   const [reviewComment, setReviewComment] = useState('');
+  const [wordingOption, setWordingOption] = useState('PRESERVE_ORIGINAL');
+  const [editedClause, setEditedClause] = useState('');
+  const [localValidationError, setLocalValidationError] = useState('');
   const [pendingConfirm, setPendingConfirm] = useState(null);
+
+  const initialProposedAlternative =
+    record?.riskFlags?.find(
+      (flag) => flag.code?.includes('AFFILIATE') || /\baffiliates?\b/i.test(flag.issue || ''),
+    )?.proposedAlternative || '';
+
+  useEffect(() => {
+    setEditedClause(initialProposedAlternative);
+    setWordingOption(record?.reviewDecision?.wordingOption || 'PRESERVE_ORIGINAL');
+    setLocalValidationError('');
+    setPendingConfirm(null);
+  }, [record?.id, initialProposedAlternative, record?.reviewDecision?.wordingOption]);
 
   if (!record) {
     return <EmptyAnalysis onGoAuthoring={onGoAuthoring} />;
@@ -72,23 +87,44 @@ export default function AnalysisPage({
     id: contractId,
     status,
     pipeline = [],
+    workflowStatus,
     confidence,
     humanReview,
+    riskReview,
     riskFlags = [],
     validationResults,
     inputValidation,
     reviewStatus = 'PENDING_REVIEW',
+    reviewDecision,
     reviewHistory = [],
   } = record;
+
+  const mutualConsistency = riskReview?.mutualConsistencyCheck;
+
+  const currentWorkflowStatus =
+    workflowStatus?.status ||
+    (status === 'VALIDATION_FAILED'
+      ? 'BLOCKED'
+      : humanReview?.required
+        ? 'NEEDS REVIEW'
+        : 'READY');
 
   const isDecisionFinalized = reviewStatus === 'APPROVED' || reviewStatus === 'REJECTED';
 
   const handleConfirmDecision = async () => {
     if (!pendingConfirm || !contractId || !onSubmitReview) return;
+    if (pendingConfirm === 'APPROVED' && !editedClause.trim()) {
+      setLocalValidationError('Approved clause wording cannot be empty.');
+      setPendingConfirm(null);
+      return;
+    }
+    setLocalValidationError('');
     await onSubmitReview(contractId, {
       decision: pendingConfirm,
       reviewer: reviewerName,
       comment: reviewComment,
+      wordingOption,
+      ...(pendingConfirm === 'APPROVED' ? { editedClause: editedClause.trim() } : {}),
     });
     setPendingConfirm(null);
   };
@@ -253,31 +289,150 @@ export default function AnalysisPage({
               </p>
 
               {affiliateFlags[0].proposedAlternative && (
-                <div className="rounded-lg border border-dashed border-amber-400 bg-amber-50 p-3">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="space-y-3 rounded-lg border border-dashed border-amber-400 bg-amber-50 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-900">
-                      {reviewStatus === 'APPROVED'
-                        ? 'Human-Approved Restricted Alternative (Available for Revised Draft)'
-                        : 'Proposed Restricted Alternative — Not Approved Contractual Language'}
+                      Original AI Suggestion — Not Approved Contractual Language
                     </span>
-                    <StatusBadge tone={reviewStatus === 'APPROVED' ? 'emerald' : 'amber'}>
-                      {reviewStatus === 'APPROVED' ? 'Human-Approved' : 'For Human Review Only'}
-                    </StatusBadge>
+                    <StatusBadge tone="amber">AI-Generated Draft Suggestion</StatusBadge>
                   </div>
-                  <p className="mt-1.5 text-xs italic leading-5 text-amber-950">
-                    &ldquo;{affiliateFlags[0].proposedAlternative}&rdquo;
+                  <p className="text-xs italic leading-5 text-amber-950">
+                    &ldquo;{affiliateFlags[0].originalProposedAlternative || affiliateFlags[0].proposedAlternative}&rdquo;
                   </p>
+
+                  <div className="border-t border-amber-200 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="editableProposedClause"
+                        className="text-xs font-semibold text-slate-900"
+                      >
+                        Reviewer Editable Proposed Clause
+                      </label>
+                      {!isDecisionFinalized &&
+                        editedClause.trim() !==
+                          (affiliateFlags[0].originalProposedAlternative ||
+                            affiliateFlags[0].proposedAlternative) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditedClause(
+                                affiliateFlags[0].originalProposedAlternative ||
+                                  affiliateFlags[0].proposedAlternative,
+                              );
+                              setLocalValidationError('');
+                            }}
+                            className="text-[11px] font-medium text-blue-900 underline hover:text-blue-700"
+                          >
+                            Reset to AI Suggestion
+                          </button>
+                        )}
+                    </div>
+                    <textarea
+                      id="editableProposedClause"
+                      rows={3}
+                      value={
+                        isDecisionFinalized
+                          ? affiliateFlags[0].finalApprovedWording ||
+                            affiliateFlags[0].proposedAlternative
+                          : editedClause
+                      }
+                      onChange={(e) => {
+                        setEditedClause(e.target.value);
+                        if (localValidationError) setLocalValidationError('');
+                      }}
+                      disabled={isDecisionFinalized || isSubmittingReview}
+                      className="mt-1.5 w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-xs leading-5 text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100 disabled:text-slate-600"
+                    />
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                      <span>
+                        {isDecisionFinalized
+                          ? affiliateFlags[0].wasEditedByReviewer
+                            ? 'Source: Reviewer-Edited Text (Human-Approved)'
+                            : reviewStatus === 'APPROVED'
+                              ? 'Source: Original AI Suggestion (Human-Approved)'
+                              : 'Source: Rejected — Not Inserted'
+                          : editedClause.trim() !==
+                              (affiliateFlags[0].originalProposedAlternative ||
+                                affiliateFlags[0].proposedAlternative)
+                            ? 'Modified by reviewer — will be recorded separately from the AI suggestion.'
+                            : 'Unmodified AI suggestion — edit above if legal counsel requires custom wording.'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               )}
 
-              <p className="text-xs text-slate-600">
-                <span className="font-semibold">Recommendation:</span>{' '}
-                {affiliateFlags[0].recommendation}
-              </p>
-
-              {reviewError && (
+              {(localValidationError || reviewError) && (
                 <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                  {reviewError}
+                  {localValidationError || reviewError}
+                </div>
+              )}
+
+              {/* Mutual NDA Consistency Check (Sections 4 & 5) */}
+              {mutualConsistency?.detected && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-blue-950">
+                      Mutual NDA Consistency Check (Sections 4 &amp; 5)
+                    </span>
+                    <StatusBadge tone="amber">
+                      Proposed Drafting Option — Requires Legal Review
+                    </StatusBadge>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-5 text-slate-700">
+                    {mutualConsistency.explanation}
+                  </p>
+                  <div className="mt-3 space-y-2">
+                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-slate-200 bg-white p-2.5 text-xs">
+                      <input
+                        type="radio"
+                        name="wordingOption"
+                        value="PRESERVE_ORIGINAL"
+                        checked={
+                          (isDecisionFinalized
+                            ? reviewDecision?.wordingOption || 'PRESERVE_ORIGINAL'
+                            : wordingOption) === 'PRESERVE_ORIGINAL'
+                        }
+                        onChange={(e) => setWordingOption(e.target.value)}
+                        disabled={isDecisionFinalized || isSubmittingReview}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <span className="font-semibold text-slate-900">
+                          Preserve Original Supplied Template Wording (Default)
+                        </span>
+                        <p className="text-slate-500">
+                          Keeps original Track A Sections 4 &amp; 5 wording untouched.
+                        </p>
+                      </div>
+                    </label>
+                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-amber-300 bg-white p-2.5 text-xs">
+                      <input
+                        type="radio"
+                        name="wordingOption"
+                        value="BILATERAL_SECTIONS_4_AND_5"
+                        checked={
+                          (isDecisionFinalized
+                            ? reviewDecision?.wordingOption
+                            : wordingOption) === 'BILATERAL_SECTIONS_4_AND_5'
+                        }
+                        onChange={(e) => setWordingOption(e.target.value)}
+                        disabled={isDecisionFinalized || isSubmittingReview}
+                        className="mt-0.5"
+                      />
+                      <div className="space-y-1">
+                        <span className="font-semibold text-slate-900">
+                          Use Proposed Bilateral Wording for Sections 4 &amp; 5 (Requires Legal Review)
+                        </span>
+                        <p className="italic text-slate-600">
+                          <strong>Sec. 4:</strong> &ldquo;{mutualConsistency.proposedBilateralWording?.section4}&rdquo;
+                        </p>
+                        <p className="italic text-slate-600">
+                          <strong>Sec. 5:</strong> &ldquo;{mutualConsistency.proposedBilateralWording?.section5}&rdquo;
+                        </p>
+                      </div>
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -404,6 +559,20 @@ export default function AnalysisPage({
                             <span className="font-medium text-slate-800">
                               Reviewer: {entry.reviewer || 'Not provided'}
                             </span>
+                            {entry.wordingOption && (
+                              <StatusBadge tone="blue">
+                                {entry.wordingOption === 'BILATERAL_SECTIONS_4_AND_5'
+                                  ? 'Bilateral Sec. 4 & 5 Selected'
+                                  : 'Original Template Wording'}
+                              </StatusBadge>
+                            )}
+                            {entry.decision === 'APPROVED' && (
+                              <StatusBadge tone={entry.wasEditedByReviewer ? 'amber' : 'emerald'}>
+                                {entry.wasEditedByReviewer
+                                  ? 'Reviewer-Edited Clause'
+                                  : 'AI Suggestion (Human-Approved)'}
+                              </StatusBadge>
+                            )}
                           </div>
                           {entry.comment && (
                             <p className="text-slate-600">Notes: {entry.comment}</p>
@@ -427,77 +596,78 @@ export default function AnalysisPage({
         </div>
       )}
 
-      {/* Top Grid: Confidence + Pipeline Trace */}
+      {/* Top Grid: Deterministic Readiness Status + Pipeline Trace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Confidence Score Card */}
+        {/* Deterministic Readiness Status Card */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Evidence-Weighted Confidence Score
+                Contract Readiness Status
               </h3>
               <p className="mt-0.5 text-xs text-slate-500">
-                Combines deterministic checks, input completeness, provenance, and AI self-report.
+                Deterministic gate based on input completeness, policy checks, and flagged clauses.
               </p>
             </div>
-            {confidence && (
-              <ConfidenceBandBadge band={confidence.band} label={confidence.routingLabel} />
-            )}
+            <WorkflowStatusBadge status={currentWorkflowStatus} />
           </div>
 
-          <div className="mt-4 flex items-baseline gap-2">
-            <span className="text-4xl font-semibold tracking-tight text-slate-900">
-              {scorePct}%
-            </span>
-            <span className="text-sm text-slate-500">
-              ({confidence?.overall?.toFixed(2) ?? '0.00'} / 1.00)
-            </span>
-            {confidence?.rawWeightedScore !== undefined &&
-              confidence.rawWeightedScore !== confidence.overall && (
-                <span className="ml-auto text-xs text-amber-700">
-                  Raw weighted: {confidence.rawWeightedScore.toFixed(2)} (capped)
-                </span>
-              )}
+          <div
+            className={`mt-4 rounded-lg border p-4 ${
+              currentWorkflowStatus === 'READY'
+                ? 'border-emerald-200 bg-emerald-50/60 text-emerald-950'
+                : currentWorkflowStatus === 'NEEDS REVIEW'
+                  ? 'border-amber-200 bg-amber-50/60 text-amber-950'
+                  : 'border-rose-200 bg-rose-50/60 text-rose-950'
+            }`}
+          >
+            <p className="text-xs font-semibold uppercase tracking-wide">
+              Status Reason{workflowStatus?.reasons?.length > 1 ? 's' : ''}
+            </p>
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5">
+              {(workflowStatus?.reasons?.length
+                ? workflowStatus.reasons
+                : [
+                    currentWorkflowStatus === 'READY'
+                      ? 'Required inputs are complete and no non-standard clauses require review.'
+                      : currentWorkflowStatus === 'NEEDS REVIEW'
+                        ? 'Inputs are complete, but a non-standard clause requires human review.'
+                        : 'Essential information is missing or ambiguous.',
+                  ]
+              ).map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
           </div>
 
-          <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className={`h-full rounded-full transition-all ${scoreBarColor}`}
-              style={{ width: `${scorePct}%` }}
-            />
-          </div>
+          {workflowStatus?.deterministicRule && (
+            <p className="mt-3 text-xs text-slate-600">
+              <span className="font-semibold">Rule:</span> {workflowStatus.deterministicRule}
+            </p>
+          )}
 
-          <div className="mt-5 space-y-2.5">
-            {Object.entries(confidence?.breakdown || {}).map(([key, item]) => (
-              <div key={key} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-600">
-                    {BREAKDOWN_LABELS[key] || key}{' '}
-                    <span className="text-slate-400">({Math.round(item.weight * 100)}%)</span>
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    {Math.round(item.score * 100)}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-blue-900"
-                    style={{ width: `${Math.round(item.score * 100)}%` }}
-                  />
+          {confidence && (
+            <details className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              <summary className="cursor-pointer font-medium text-slate-700">
+                Internal Diagnostics (Evidence-Weighted Breakdown)
+              </summary>
+              <div className="mt-2.5 space-y-1.5">
+                {Object.entries(confidence.breakdown || {}).map(([key, item]) => (
+                  <div key={key} className="flex items-center justify-between">
+                    <span>
+                      {BREAKDOWN_LABELS[key] || key} ({Math.round(item.weight * 100)}%)
+                    </span>
+                    <span className="font-mono font-medium text-slate-900">
+                      {item.score.toFixed(2)}
+                    </span>
+                  </div>
+                ))}
+                <div className="border-t border-slate-200 pt-1.5 flex items-center justify-between font-medium text-slate-800">
+                  <span>Internal Diagnostic Index</span>
+                  <span className="font-mono">{confidence.overall.toFixed(2)}</span>
                 </div>
               </div>
-            ))}
-          </div>
-
-          {confidence?.appliedCaps?.length > 0 && (
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <p className="font-semibold">Safety Caps Applied</p>
-              <ul className="mt-1 space-y-0.5">
-                {confidence.appliedCaps.map((cap) => (
-                  <li key={cap}>• {cap}</li>
-                ))}
-              </ul>
-            </div>
+            </details>
           )}
         </div>
 
